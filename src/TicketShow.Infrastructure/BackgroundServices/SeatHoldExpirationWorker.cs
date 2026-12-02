@@ -48,6 +48,7 @@ public class SeatHoldExpirationWorker : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var lockService = scope.ServiceProvider.GetRequiredService<ILockService>();
+        var seatHubService = scope.ServiceProvider.GetRequiredService<ISeatHubService>();
 
         var now = DateTime.UtcNow;
 
@@ -120,6 +121,45 @@ public class SeatHoldExpirationWorker : BackgroundService
 
                 await context.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
+
+                // Broadcast real-time seat releases and standing quota updates via SignalR
+                var eventId = order.EventId ?? lockedSeats.FirstOrDefault()?.EventId ?? Guid.Empty;
+                if (eventId != Guid.Empty)
+                {
+                    if (lockedSeats.Count > 0)
+                    {
+                        await seatHubService.NotifySeatsReleasedAsync(eventId, lockedSeats.Select(s => s.Id), cancellationToken);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(order.ReservedItemsJson))
+                    {
+                        try
+                        {
+                            var standingHolds = JsonSerializer.Deserialize<List<StandingHoldSnapshot>>(order.ReservedItemsJson, new JsonSerializerOptions
+                            {
+                                PropertyNameCaseInsensitive = true
+                            });
+
+                            if (standingHolds != null && standingHolds.Count > 0)
+                            {
+                                var tierIds = standingHolds.Select(h => h.TierId).Distinct().ToList();
+                                var tiers = await context.TicketTiers
+                                    .Where(t => tierIds.Contains(t.Id))
+                                    .ToListAsync(cancellationToken);
+
+                                foreach (var tier in tiers)
+                                {
+                                    var remainingQuota = Math.Max(0, tier.TotalQuantity - (tier.SoldQuantity + tier.HoldQuantity));
+                                    await seatHubService.NotifyStandingQuotaChangedAsync(eventId, tier.Id, remainingQuota, cancellationToken);
+                                }
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore broadcast errors
+                        }
+                    }
+                }
 
                 _logger.LogInformation("Đã tự động giải phóng đơn hàng hết hạn: {OrderCode} ({SeatCount} ghế ngồi)", 
                     order.OrderCode, lockedSeats.Count);

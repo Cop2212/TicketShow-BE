@@ -24,6 +24,10 @@ public static class DependencyInjection
 
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
 
+        // SignalR & Real-time Services
+        services.AddSignalR();
+        services.AddScoped<ISeatHubService, SeatHubService>();
+
         // Services
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddScoped<ICurrentUserService, CurrentUserService>();

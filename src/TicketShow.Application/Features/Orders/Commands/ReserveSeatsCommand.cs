@@ -61,12 +61,18 @@ public class ReserveSeatsCommandHandler : IRequestHandler<ReserveSeatsCommand, A
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUser;
     private readonly ILockService _lockService;
+    private readonly ISeatHubService _seatHubService;
 
-    public ReserveSeatsCommandHandler(IAppDbContext context, ICurrentUserService currentUser, ILockService lockService)
+    public ReserveSeatsCommandHandler(
+        IAppDbContext context,
+        ICurrentUserService currentUser,
+        ILockService lockService,
+        ISeatHubService seatHubService)
     {
         _context = context;
         _currentUser = currentUser;
         _lockService = lockService;
+        _seatHubService = seatHubService;
     }
 
     public async Task<ApiResponse<ReservationResultDto>> Handle(ReserveSeatsCommand request, CancellationToken cancellationToken)
@@ -201,6 +207,21 @@ public class ReserveSeatsCommandHandler : IRequestHandler<ReserveSeatsCommand, A
             }
 
             await _context.SaveChangesAsync(cancellationToken);
+
+            // SignalR broadcast real-time lock updates
+            if (requestedSeats.Count > 0)
+            {
+                await _seatHubService.NotifySeatsLockedAsync(ev.Id, requestedSeats.Select(s => s.Id), 300, cancellationToken);
+            }
+            foreach (var st in standingSnapshot)
+            {
+                var tier = ev.TicketTiers.FirstOrDefault(t => t.Id == st.TierId);
+                if (tier != null)
+                {
+                    var remainingQuota = Math.Max(0, tier.TotalQuantity - (tier.SoldQuantity + tier.HoldQuantity));
+                    await _seatHubService.NotifyStandingQuotaChangedAsync(ev.Id, tier.Id, remainingQuota, cancellationToken);
+                }
+            }
 
             var resultSeats = new List<ReservedSeatItemDto>();
 

@@ -41,17 +41,20 @@ public class PaymentWebhookCommandHandler : IRequestHandler<PaymentWebhookComman
     private readonly IQrSignatureService _qrService;
     private readonly ILockService _lockService;
     private readonly IEmailService _emailService;
+    private readonly ISeatHubService _seatHubService;
 
     public PaymentWebhookCommandHandler(
         IAppDbContext context,
         IQrSignatureService qrService,
         ILockService lockService,
-        IEmailService emailService)
+        IEmailService emailService,
+        ISeatHubService seatHubService)
     {
         _context = context;
         _qrService = qrService;
         _lockService = lockService;
         _emailService = emailService;
+        _seatHubService = seatHubService;
     }
 
     public async Task<ApiResponse<PaymentProcessResultDto>> Handle(PaymentWebhookCommand request, CancellationToken cancellationToken)
@@ -147,6 +150,41 @@ public class PaymentWebhookCommandHandler : IRequestHandler<PaymentWebhookComman
             }
 
             await _context.SaveChangesAsync(cancellationToken);
+
+            // SignalR broadcast real-time release on failed payment
+            var failedEventId = order.EventId ?? seatsToRevert.FirstOrDefault()?.EventId ?? Guid.Empty;
+            if (failedEventId != Guid.Empty)
+            {
+                if (seatsToRevert.Count > 0)
+                {
+                    await _seatHubService.NotifySeatsReleasedAsync(failedEventId, seatsToRevert.Select(s => s.Id), cancellationToken);
+                }
+
+                if (!string.IsNullOrWhiteSpace(order.ReservedItemsJson))
+                {
+                    try
+                    {
+                        var standingHolds = JsonSerializer.Deserialize<List<StandingHoldSnapshot>>(order.ReservedItemsJson, new JsonSerializerOptions
+                        {
+                            PropertyNameCaseInsensitive = true
+                        });
+                        if (standingHolds != null && standingHolds.Count > 0)
+                        {
+                            var tierIds = standingHolds.Select(h => h.TierId).Distinct().ToList();
+                            var tiers = await _context.TicketTiers.Where(t => tierIds.Contains(t.Id)).ToListAsync(cancellationToken);
+                            foreach (var tier in tiers)
+                            {
+                                var remainingQuota = Math.Max(0, tier.TotalQuantity - (tier.SoldQuantity + tier.HoldQuantity));
+                                await _seatHubService.NotifyStandingQuotaChangedAsync(failedEventId, tier.Id, remainingQuota, cancellationToken);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // ignore
+                    }
+                }
+            }
 
             return ApiResponse<PaymentProcessResultDto>.Ok(
                 new PaymentProcessResultDto(order.OrderCode, "FAILED", request.TransactionId, new()),
@@ -273,6 +311,41 @@ public class PaymentWebhookCommandHandler : IRequestHandler<PaymentWebhookComman
             foreach (var seat in lockedSeats)
             {
                 await _lockService.ReleaseSeatLockAsync(seat.EventId, seat.Id, order.OrderCode);
+            }
+
+            // SignalR broadcast real-time Sold status and standing quota changes
+            var successEventId = order.EventId ?? lockedSeats.FirstOrDefault()?.EventId ?? Guid.Empty;
+            if (successEventId != Guid.Empty)
+            {
+                if (lockedSeats.Count > 0)
+                {
+                    await _seatHubService.NotifySeatsSoldAsync(successEventId, lockedSeats.Select(s => s.Id), cancellationToken);
+                }
+
+                if (!string.IsNullOrWhiteSpace(order.ReservedItemsJson))
+                {
+                    try
+                    {
+                        var standingHolds = JsonSerializer.Deserialize<List<StandingHoldSnapshot>>(order.ReservedItemsJson, new JsonSerializerOptions
+                        {
+                            PropertyNameCaseInsensitive = true
+                        });
+                        if (standingHolds != null && standingHolds.Count > 0)
+                        {
+                            var tierIds = standingHolds.Select(h => h.TierId).Distinct().ToList();
+                            var tiers = await _context.TicketTiers.Where(t => tierIds.Contains(t.Id)).ToListAsync(cancellationToken);
+                            foreach (var tier in tiers)
+                            {
+                                var remainingQuota = Math.Max(0, tier.TotalQuantity - (tier.SoldQuantity + tier.HoldQuantity));
+                                await _seatHubService.NotifyStandingQuotaChangedAsync(successEventId, tier.Id, remainingQuota, cancellationToken);
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // ignore
+                    }
+                }
             }
 
             // Resolve event details for email

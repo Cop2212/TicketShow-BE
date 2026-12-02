@@ -14,11 +14,16 @@ public class CancelReservationCommandHandler : IRequestHandler<CancelReservation
 {
     private readonly IAppDbContext _context;
     private readonly ILockService _lockService;
+    private readonly ISeatHubService _seatHubService;
 
-    public CancelReservationCommandHandler(IAppDbContext context, ILockService lockService)
+    public CancelReservationCommandHandler(
+        IAppDbContext context,
+        ILockService lockService,
+        ISeatHubService seatHubService)
     {
         _context = context;
         _lockService = lockService;
+        _seatHubService = seatHubService;
     }
 
     public async Task<ApiResponse<bool>> Handle(CancelReservationCommand request, CancellationToken cancellationToken)
@@ -90,6 +95,44 @@ public class CancelReservationCommandHandler : IRequestHandler<CancelReservation
         }
 
         await _context.SaveChangesAsync(cancellationToken);
+
+        // SignalR broadcast real-time release
+        var eventId = order.EventId ?? lockedSeats.FirstOrDefault()?.EventId ?? Guid.Empty;
+        if (eventId != Guid.Empty)
+        {
+            if (lockedSeats.Count > 0)
+            {
+                await _seatHubService.NotifySeatsReleasedAsync(eventId, lockedSeats.Select(s => s.Id), cancellationToken);
+            }
+
+            if (!string.IsNullOrWhiteSpace(order.ReservedItemsJson))
+            {
+                try
+                {
+                    var standingHolds = JsonSerializer.Deserialize<List<StandingHoldSnapshot>>(order.ReservedItemsJson, new JsonSerializerOptions
+                    {
+                        PropertyNameCaseInsensitive = true
+                    });
+                    if (standingHolds != null && standingHolds.Count > 0)
+                    {
+                        var tierIds = standingHolds.Select(h => h.TierId).Distinct().ToList();
+                        var tiers = await _context.TicketTiers
+                            .Where(t => tierIds.Contains(t.Id))
+                            .ToListAsync(cancellationToken);
+
+                        foreach (var tier in tiers)
+                        {
+                            var remainingQuota = Math.Max(0, tier.TotalQuantity - (tier.SoldQuantity + tier.HoldQuantity));
+                            await _seatHubService.NotifyStandingQuotaChangedAsync(eventId, tier.Id, remainingQuota, cancellationToken);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore broadcast errors for json parsing
+                }
+            }
+        }
 
         return ApiResponse<bool>.Ok(true, "Đã hủy giữ chỗ thành công và giải phóng toàn bộ vị trí cho người khác.");
     }

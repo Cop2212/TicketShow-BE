@@ -103,5 +103,6 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.MapControllers();
+app.MapHub<TicketShow.Infrastructure.Hubs.SeatHub>("/hubs/seats");
 
 app.Run();
