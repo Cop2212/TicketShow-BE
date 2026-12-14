@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using TicketShow.Application.Common.Exceptions;
 using TicketShow.Application.Common.Interfaces;
 using TicketShow.Application.Common.Models;
+using TicketShow.Domain.Enums;
 
 namespace TicketShow.Application.Features.Admin.Queries;
 
@@ -70,7 +71,12 @@ public class GetUserNavigationQueryHandler : IRequestHandler<GetUserNavigationQu
         // If no explicit user_roles yet, fallback to enum role
         if (roles.Count == 0)
         {
-            roles.Add(user.Role.ToString().ToUpperInvariant());
+            roles.Add(user.Role switch
+            {
+                UserRole.Admin => "SUPER_ADMIN",
+                UserRole.VenueOwner => "VENUE_OWNER",
+                _ => user.Role.ToString().ToUpperInvariant()
+            });
         }
 
         // Permissions collection
@@ -82,12 +88,18 @@ public class GetUserNavigationQueryHandler : IRequestHandler<GetUserNavigationQu
             .Distinct()
             .ToList();
 
-        // Menus collection
+        // Menus collection (filtered by Menu.PermissionCode unless SUPER_ADMIN/ADMIN)
+        var isSuperAdmin = roles.Contains("SUPER_ADMIN") || roles.Contains("ADMIN");
+        var permissionSet = new HashSet<string>(permissions, StringComparer.OrdinalIgnoreCase);
+
         var menuItems = user.UserRoles
             .Where(ur => ur.Role != null)
             .SelectMany(ur => ur.Role!.RoleMenus)
             .Where(rm => rm.Menu != null && rm.Menu.IsActive)
             .Select(rm => rm.Menu!)
+            .Where(m => isSuperAdmin
+                        || string.IsNullOrWhiteSpace(m.PermissionCode)
+                        || permissionSet.Contains(m.PermissionCode))
             .DistinctBy(m => m.Id)
             .OrderBy(m => m.SortOrder)
             .Select(m => new UserNavMenuItemDto(
@@ -101,7 +113,7 @@ public class GetUserNavigationQueryHandler : IRequestHandler<GetUserNavigationQu
             .ToList();
 
         // If Super Admin, guarantee all active menus if list is empty
-        if (roles.Contains("SUPER_ADMIN") || roles.Contains("ADMIN"))
+        if (isSuperAdmin)
         {
             if (menuItems.Count == 0)
             {

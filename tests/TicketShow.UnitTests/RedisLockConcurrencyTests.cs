@@ -7,7 +7,7 @@ using Xunit;
 
 namespace TicketShow.UnitTests;
 
-public class RedisLockConcurrencyTests
+public class RedisLockConcurrencyTests : IDisposable
 {
     private readonly RedisLockService _lockService;
 
@@ -26,6 +26,11 @@ public class RedisLockConcurrencyTests
         var loggerMock = new Mock<ILogger<RedisLockService>>();
 
         _lockService = new RedisLockService(configuration, loggerMock.Object);
+    }
+
+    public void Dispose()
+    {
+        _lockService.Dispose();
     }
 
     [Fact]
@@ -93,5 +98,37 @@ public class RedisLockConcurrencyTests
         // Act 4: User 2 tries again -> should succeed now
         var lockedBy2Attempt2 = await _lockService.LockSeatAsync(eventId, seatId, owner2, TimeSpan.FromMinutes(5));
         lockedBy2Attempt2.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ReleaseSeatLockAsync_WhenWrongOwnerAttemptsRelease_ShouldFailAndKeepLock()
+    {
+        var eventId = Guid.NewGuid();
+        var seatId = Guid.NewGuid();
+        await _lockService.LockSeatAsync(eventId, seatId, "ORD-OWNER-1", TimeSpan.FromMinutes(5));
+
+        var releasedByWrongOwner = await _lockService.ReleaseSeatLockAsync(eventId, seatId, "ORD-STRANGER");
+        releasedByWrongOwner.Should().BeFalse();
+
+        var stillLocked = await _lockService.IsSeatLockedAsync(eventId, seatId);
+        stillLocked.Should().BeTrue("người không sở hữu lock không thể giải phóng ghế");
+    }
+
+    [Fact]
+    public async Task GetLockedSeatIdsAsync_ShouldReturnOnlyActiveLockedSeatsForGivenEvent()
+    {
+        var eventId = Guid.NewGuid();
+        var otherEventId = Guid.NewGuid();
+        var seat1 = Guid.NewGuid();
+        var seat2 = Guid.NewGuid();
+        var seat3OtherEvent = Guid.NewGuid();
+
+        await _lockService.LockSeatAsync(eventId, seat1, "ORD-1", TimeSpan.FromMinutes(5));
+        await _lockService.LockSeatAsync(otherEventId, seat3OtherEvent, "ORD-3", TimeSpan.FromMinutes(5));
+
+        var lockedIds = await _lockService.GetLockedSeatIdsAsync(eventId, new[] { seat1, seat2 });
+        lockedIds.Should().ContainSingle().And.Contain(seat1);
+        lockedIds.Should().NotContain(seat2);
+        lockedIds.Should().NotContain(seat3OtherEvent);
     }
 }

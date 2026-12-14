@@ -1,16 +1,15 @@
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.Extensions.Logging;
+using TicketShow.Api.Hubs;
 using TicketShow.Application.Common.Interfaces;
-using TicketShow.Infrastructure.Hubs;
 
-namespace TicketShow.Infrastructure.Services;
+namespace TicketShow.Api.Services;
 
-public class SeatHubService : ISeatHubService
+public class SignalRSeatHubService : ISeatHubService
 {
     private readonly IHubContext<SeatHub> _hubContext;
-    private readonly ILogger<SeatHubService> _logger;
+    private readonly ILogger<SignalRSeatHubService> _logger;
 
-    public SeatHubService(IHubContext<SeatHub> hubContext, ILogger<SeatHubService> logger)
+    public SignalRSeatHubService(IHubContext<SeatHub> hubContext, ILogger<SignalRSeatHubService> logger)
     {
         _hubContext = hubContext;
         _logger = logger;

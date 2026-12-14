@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TicketShow.Api.Authorization;
 using TicketShow.Application.Common.Models;
 using TicketShow.Application.Features.Venues.Commands;
 using TicketShow.Application.Features.Venues.DTOs;
+using TicketShow.Application.Features.Venues.Queries;
 using TicketShow.Domain.Enums;
 
 namespace TicketShow.Api.Controllers;
@@ -16,7 +18,7 @@ public class VenuesController : BaseApiController
     [HttpGet]
     [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<List<VenueSummaryDto>>>> GetVenues(
-        [FromQuery] VenueStatus? status = VenueStatus.Approved,
+        [FromQuery] VenueStatus? status = null,
         [FromQuery] string? city = null,
         [FromQuery] string? search = null,
         [FromQuery] bool myVenuesOnly = false)
@@ -40,7 +42,7 @@ public class VenuesController : BaseApiController
     /// Chủ địa điểm đăng ký mặt bằng cơ sở mới lên sàn
     /// </summary>
     [HttpPost]
-    [Authorize(Roles = "VenueOwner,Admin")]
+    [RequirePermission("venues.create")]
     public async Task<ActionResult<ApiResponse<VenueDetailDto>>> CreateVenue([FromBody] CreateVenueCommand command)
     {
         var result = await Mediator.Send(command);
@@ -51,7 +53,7 @@ public class VenuesController : BaseApiController
     /// Chủ địa điểm cập nhật thông tin mặt bằng hoặc sơ đồ ghế Master
     /// </summary>
     [HttpPut("{id}")]
-    [Authorize(Roles = "VenueOwner,Admin")]
+    [RequirePermission("venues.update")]
     public async Task<ActionResult<ApiResponse<VenueDetailDto>>> UpdateVenue(Guid id, [FromBody] UpdateVenueCommand command)
     {
         if (id != command.Id)
@@ -65,7 +67,7 @@ public class VenuesController : BaseApiController
     /// Ban quản trị sàn phê duyệt hoặc từ chối địa điểm
     /// </summary>
     [HttpPatch("{id}/approve")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("venues.approve")]
     public async Task<ActionResult<ApiResponse<bool>>> ApproveVenue(Guid id, [FromBody] ApproveVenueRequest request)
     {
         var result = await Mediator.Send(new ApproveVenueCommand(id, request.IsApproved, request.Reason));

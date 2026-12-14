@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
     <PackageReference Include="FluentAssertions" Version="8.11.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="8.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -24,6 +25,7 @@
     <ProjectReference Include="..\..\src\TicketShow.Domain\TicketShow.Domain.csproj" />
     <ProjectReference Include="..\..\src\TicketShow.Application\TicketShow.Application.csproj" />
     <ProjectReference Include="..\..\src\TicketShow.Infrastructure\TicketShow.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\TicketShow.Api\TicketShow.Api.csproj" />
   </ItemGroup>
 
 </Project>

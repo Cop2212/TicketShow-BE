@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TicketShow.Api.Authorization;
 using TicketShow.Application.Common.Models;
 using TicketShow.Application.Features.VenueBookings.Commands;
 using TicketShow.Application.Features.VenueBookings.DTOs;
+using TicketShow.Application.Features.VenueBookings.Queries;
 using TicketShow.Domain.Enums;
 
 namespace TicketShow.Api.Controllers;
@@ -14,7 +16,7 @@ public class VenueBookingsController : BaseApiController
     /// Lấy danh sách yêu cầu thuê địa điểm (Organizer xem đơn của mình, VenueOwner xem đơn gửi đến địa điểm của mình)
     /// </summary>
     [HttpGet]
-    [Authorize]
+    [RequirePermission("venue_bookings.view")]
     public async Task<ActionResult<ApiResponse<List<VenueBookingSummaryDto>>>> GetBookings(
         [FromQuery] Guid? venueId = null,
         [FromQuery] Guid? organizerId = null,
@@ -42,7 +44,7 @@ public class VenueBookingsController : BaseApiController
     /// Ban tổ chức gửi yêu cầu giữ chỗ / thuê địa điểm theo khung giờ
     /// </summary>
     [HttpPost]
-    [Authorize(Roles = "Organizer,Admin")]
+    [RequirePermission("venue_bookings.create")]
     public async Task<ActionResult<ApiResponse<VenueBookingSummaryDto>>> RequestBooking([FromBody] RequestVenueBookingCommand command)
     {
         var result = await Mediator.Send(command);
@@ -53,7 +55,7 @@ public class VenueBookingsController : BaseApiController
     /// Chủ địa điểm chấp thuận (Confirmed) hoặc từ chối (Rejected) yêu cầu thuê mặt bằng
     /// </summary>
     [HttpPatch("{id}/respond")]
-    [Authorize(Roles = "VenueOwner,Admin")]
+    [RequirePermission("venue_bookings.respond")]
     public async Task<ActionResult<ApiResponse<VenueBookingSummaryDto>>> RespondBooking(Guid id, [FromBody] RespondBookingRequest request)
     {
         var result = await Mediator.Send(new RespondVenueBookingCommand(id, request.Accept, request.Reason));

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using TicketShow.Application.Common.Exceptions;
 using TicketShow.Application.Common.Models;
 
@@ -7,6 +9,11 @@ namespace TicketShow.Api.Middlewares;
 
 public class GlobalExceptionMiddleware
 {
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
     private readonly RequestDelegate _next;
     private readonly ILogger<GlobalExceptionMiddleware> _logger;
 
@@ -22,6 +29,10 @@ public class GlobalExceptionMiddleware
         {
             await _next(context);
         }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            _logger.LogDebug("Client aborted request {Path}.", context.Request.Path);
+        }
         catch (Exception ex)
         {
             await HandleExceptionAsync(context, ex);
@@ -30,6 +41,11 @@ public class GlobalExceptionMiddleware
 
     private async Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
+        if (context.Response.HasStarted)
+        {
+            return;
+        }
+
         context.Response.ContentType = "application/json";
         var response = new ApiResponse<object>();
 
@@ -48,6 +64,32 @@ public class GlobalExceptionMiddleware
                 response.Message = appEx.Message;
                 break;
 
+            case DbUpdateConcurrencyException concurrencyEx:
+                _logger.LogWarning(concurrencyEx, "Concurrency conflict detected.");
+                context.Response.StatusCode = (int)HttpStatusCode.Conflict;
+                response.Success = false;
+                response.Message = "Dữ liệu vừa được cập nhật bởi giao dịch khác, vui lòng thử lại.";
+                break;
+
+            case PostgresException pgEx when pgEx.SqlState == PostgresErrorCodes.SerializationFailure
+                || pgEx.SqlState == PostgresErrorCodes.UniqueViolation
+                || pgEx.SqlState == PostgresErrorCodes.DeadlockDetected:
+                _logger.LogWarning(pgEx, "Database conflict (SqlState {SqlState}) detected.", pgEx.SqlState);
+                context.Response.StatusCode = (int)HttpStatusCode.Conflict;
+                response.Success = false;
+                response.Message = "Giao dịch vừa phát sinh xung đột dữ liệu, vui lòng thử lại.";
+                break;
+
+            case DbUpdateException dbEx when dbEx.InnerException is PostgresException innerPg &&
+                (innerPg.SqlState == PostgresErrorCodes.SerializationFailure
+                 || innerPg.SqlState == PostgresErrorCodes.UniqueViolation
+                 || innerPg.SqlState == PostgresErrorCodes.DeadlockDetected):
+                _logger.LogWarning(dbEx, "Database update conflict (SqlState {SqlState}) detected.", innerPg.SqlState);
+                context.Response.StatusCode = (int)HttpStatusCode.Conflict;
+                response.Success = false;
+                response.Message = "Giao dịch vừa phát sinh xung đột dữ liệu, vui lòng thử lại.";
+                break;
+
             default:
                 _logger.LogError(exception, "Unhandled Exception occurred: {Message}", exception.Message);
                 context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
@@ -56,8 +98,7 @@ public class GlobalExceptionMiddleware
                 break;
         }
 
-        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-        var json = JsonSerializer.Serialize(response, jsonOptions);
+        var json = JsonSerializer.Serialize(response, JsonOptions);
         await context.Response.WriteAsync(json);
     }
 }

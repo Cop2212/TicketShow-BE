@@ -1,74 +1,24 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.OpenApi.Models;
+using TicketShow.Api.Extensions;
+using TicketShow.Api.Hubs;
 using TicketShow.Api.Middlewares;
 using TicketShow.Application;
+using TicketShow.Application.Common.Interfaces;
 using TicketShow.Infrastructure;
 using TicketShow.Infrastructure.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Add services to the container
-builder.Services.AddControllers();
-builder.Services.AddHttpContextAccessor();
-
-// 2. Add Clean Architecture Layers
+// 1. Register Clean Architecture Layers
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
-
-// 3. Configure CORS
-builder.Services.AddCors(options =>
-{
-    options.AddPolicy("AllowAngularApp", policy =>
-    {
-        var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-            ?? new[] { "http://localhost:4200" };
-
-        policy.WithOrigins(origins)
-              .AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials();
-    });
-});
-
-// 4. Configure Swagger/OpenAPI with JWT Bearer
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(c =>
-{
-    c.SwaggerDoc("v1", new OpenApiInfo
-    {
-        Title = "Ticket Show API",
-        Version = "v1",
-        Description = "Hệ thống API Quản lý Vé Show Diễn (.NET 8 + Clean Architecture + PostgreSQL)"
-    });
-
-    c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
-    {
-        Description = "Nhập JWT Bearer token theo định dạng: Bearer {token}",
-        Name = "Authorization",
-        In = ParameterLocation.Header,
-        Type = SecuritySchemeType.ApiKey,
-        Scheme = "Bearer"
-    });
-
-    c.AddSecurityRequirement(new OpenApiSecurityRequirement
-    {
-        {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference
-                {
-                    Type = ReferenceType.SecurityScheme,
-                    Id = "Bearer"
-                }
-            },
-            Array.Empty<string>()
-        }
-    });
-});
+builder.Services.AddPresentationServices(builder.Configuration);
+builder.Services.AddJwtAuthentication(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
-// 5. Configure the HTTP request pipeline
+// 2. Configure the HTTP request pipeline
+app.UseForwardedHeaders();
 app.UseMiddleware<GlobalExceptionMiddleware>();
 
 if (app.Environment.IsDevelopment())
@@ -80,29 +30,51 @@ if (app.Environment.IsDevelopment())
         c.RoutePrefix = "swagger";
     });
 }
+else
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
 
-app.UseCors("AllowAngularApp");
-
+app.UseCors(PresentationExtensions.CorsPolicyName);
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Migrate database and seed sample data if empty
+// 3. Migrate database and seed RBAC metadata / optional demo data
 using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    var autoMigrate = app.Configuration.GetValue<bool>("Database:AutoMigrate", app.Environment.IsDevelopment());
+    var seedDemoData = app.Configuration.GetValue<bool>("Database:SeedDemoData", app.Environment.IsDevelopment());
+
     try
     {
-        await dbContext.Database.MigrateAsync();
+        if (autoMigrate)
+        {
+            await dbContext.Database.MigrateAsync();
+        }
+
+        if (seedDemoData)
+        {
+            await DatabaseSeeder.SeedDemoDataAsync(dbContext, passwordHasher);
+        }
+        else
+        {
+            await DatabaseSeeder.SeedRbacMetadataAsync(dbContext, passwordHasher);
+        }
+
+        await DatabaseSeeder.SeedInitialAdminIfConfiguredAsync(dbContext, passwordHasher, app.Configuration, logger);
     }
     catch (Exception ex)
     {
-        var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-        logger.LogWarning(ex, "Could not apply automatic migration on startup (Database may not be running yet).");
+        logger.LogWarning(ex, "Could not apply automatic migration/seeding on startup (Database may not be running yet).");
     }
-    await DatabaseSeeder.SeedAsync(dbContext);
 }
 
 app.MapControllers();
-app.MapHub<TicketShow.Infrastructure.Hubs.SeatHub>("/hubs/seats");
+app.MapHub<SeatHub>("/hubs/seats");
 
 app.Run();

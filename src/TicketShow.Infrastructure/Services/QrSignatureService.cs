@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using QRCoder;
 using TicketShow.Application.Common.Interfaces;
 
@@ -9,17 +10,22 @@ namespace TicketShow.Infrastructure.Services;
 
 public class QrSignatureService : IQrSignatureService
 {
+    private const string FallbackSecret = "IndustrialSuperSecretKeyForTicketShowHMAC2026SecureHash999!";
     private readonly byte[] _secretKeyBytes;
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public QrSignatureService(IConfiguration configuration)
+    public QrSignatureService(IConfiguration configuration, IHostEnvironment? environment = null)
     {
-        var secret = configuration["QrCode:SecretKey"]
-            ?? "IndustrialSuperSecretKeyForTicketShowHMAC2026SecureHash999!";
-        _secretKeyBytes = Encoding.UTF8.GetBytes(secret);
+        var secret = configuration["QrCode:SecretKey"];
+        if (environment != null && !environment.IsDevelopment() && (string.IsNullOrWhiteSpace(secret) || secret == FallbackSecret))
+        {
+            throw new InvalidOperationException("QrCode:SecretKey không được sử dụng giá trị mặc định trong môi trường non-Development.");
+        }
+
+        _secretKeyBytes = Encoding.UTF8.GetBytes(string.IsNullOrWhiteSpace(secret) ? FallbackSecret : secret);
     }
 
     public string GenerateQRSignedData(string ticketCode, Guid eventId, string customerEmail)
@@ -32,10 +38,7 @@ public class QrSignatureService : IQrSignatureService
         );
 
         var payloadJson = JsonSerializer.Serialize(payload, _jsonOptions);
-
-        using var hmac = new HMACSHA256(_secretKeyBytes);
-        var hashBytes = hmac.ComputeHash(Encoding.UTF8.GetBytes(payloadJson));
-        var signature = Convert.ToHexString(hashBytes).ToLowerInvariant();
+        var signature = ComputeHexHmac(payloadJson);
 
         var container = new
         {
@@ -63,15 +66,11 @@ public class QrSignatureService : IQrSignatureService
             if (string.IsNullOrWhiteSpace(signature)) return false;
 
             var payloadJson = payloadElement.GetRawText();
-
-            using var hmac = new HMACSHA256(_secretKeyBytes);
-            var expectedBytes = hmac.ComputeHash(Encoding.UTF8.GetBytes(payloadJson));
-            var expectedSignature = Convert.ToHexString(expectedBytes).ToLowerInvariant();
+            var expectedSignature = ComputeHexHmac(payloadJson);
 
             var sigBytes = Encoding.UTF8.GetBytes(signature.ToLowerInvariant());
             var expBytes = Encoding.UTF8.GetBytes(expectedSignature);
 
-            // Constant-time comparison to protect against timing attacks
             return CryptographicOperations.FixedTimeEquals(sigBytes, expBytes);
         }
         catch
@@ -105,5 +104,62 @@ public class QrSignatureService : IQrSignatureService
         using var pngQrCode = new PngByteQRCode(qrCodeData);
         var qrCodeImageBytes = pngQrCode.GetGraphic(20);
         return Convert.ToBase64String(qrCodeImageBytes);
+    }
+
+    private const string OrderAccessDomainPrefix = "ORDER_ACCESS|";
+
+    public string GenerateOrderAccessToken(string orderCode, string customerEmail, DateTime expiresAtUtc)
+    {
+        var normalizedEmail = customerEmail.Trim().ToLowerInvariant();
+        var expUnix = new DateTimeOffset(DateTime.SpecifyKind(expiresAtUtc, DateTimeKind.Utc)).ToUnixTimeSeconds();
+        var rawPayload = $"{orderCode.Trim()}|{normalizedEmail}|{expUnix}";
+        var sig = ComputeHexHmac(OrderAccessDomainPrefix + rawPayload);
+        var encodedPayload = Convert.ToBase64String(Encoding.UTF8.GetBytes(rawPayload));
+        return $"{encodedPayload}.{sig}";
+    }
+
+    public bool VerifyOrderAccessToken(string? token, string orderCode, string? expectedEmail = null)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return false;
+
+        try
+        {
+            var dotIdx = token.IndexOf('.');
+            if (dotIdx <= 0 || dotIdx >= token.Length - 1) return false;
+
+            var encodedPayload = token[..dotIdx];
+            var providedSig = token[(dotIdx + 1)..];
+            var rawPayload = Encoding.UTF8.GetString(Convert.FromBase64String(encodedPayload));
+
+            var expectedSig = ComputeHexHmac(OrderAccessDomainPrefix + rawPayload);
+            var sigBytes = Encoding.UTF8.GetBytes(providedSig.ToLowerInvariant());
+            var expBytes = Encoding.UTF8.GetBytes(expectedSig);
+            if (!CryptographicOperations.FixedTimeEquals(sigBytes, expBytes)) return false;
+
+            var parts = rawPayload.Split('|');
+            if (parts.Length != 3) return false;
+
+            if (!string.Equals(parts[0], orderCode.Trim(), StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(expectedEmail) &&
+                !string.Equals(parts[1], expectedEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (!long.TryParse(parts[2], out var expUnix)) return false;
+            var nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            return expUnix >= nowUnix;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private string ComputeHexHmac(string raw)
+    {
+        using var hmac = new HMACSHA256(_secretKeyBytes);
+        var hashBytes = hmac.ComputeHash(Encoding.UTF8.GetBytes(raw));
+        return Convert.ToHexString(hashBytes).ToLowerInvariant();
     }
 }

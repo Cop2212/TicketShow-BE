@@ -3,6 +3,7 @@ using System.Net.Mail;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using TicketShow.Application.Common.Helpers;
 using TicketShow.Application.Common.Interfaces;
 
 namespace TicketShow.Infrastructure.Services;
@@ -80,6 +81,7 @@ public class EmailService : IEmailService
         DateTime startTime,
         List<(string TicketCode, string TierName, string SeatLabel, string QrBase64)> tickets)
     {
+        var vietnamStartTime = DateTimeHelper.ToVietnamTime(startTime);
         var sb = new StringBuilder();
         sb.Append($@"
         <!DOCTYPE html>
@@ -116,7 +118,7 @@ public class EmailService : IEmailService
               <div class='event-box'>
                 <div class='event-title'>{WebUtility.HtmlEncode(eventTitle)}</div>
                 <div class='event-meta'>📍 Địa điểm: <strong>{WebUtility.HtmlEncode(venueName)}</strong></div>
-                <div class='event-meta'>⏰ Thời gian: <strong>{startTime:dd/MM/yyyy HH:mm} (Giờ Việt Nam)</strong></div>
+                <div class='event-meta'>⏰ Thời gian: <strong>{vietnamStartTime:dd/MM/yyyy HH:mm} (Giờ Việt Nam)</strong></div>
               </div>
               <h3 style='margin: 0 0 16px 0; font-size: 16px; color: #374151;'>DANH SÁCH VÉ CỦA BẠN ({tickets.Count} vé):</h3>
         ");

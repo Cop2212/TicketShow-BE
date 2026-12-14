@@ -1,8 +1,7 @@
 using System.Security.Claims;
-using Microsoft.AspNetCore.Http;
 using TicketShow.Application.Common.Interfaces;
 
-namespace TicketShow.Infrastructure.Services;
+namespace TicketShow.Api.Services;
 
 public class CurrentUserService : ICurrentUserService
 {
@@ -29,6 +28,17 @@ public class CurrentUserService : ICurrentUserService
     public string? Role =>
         _httpContextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.Role);
 
+    public IReadOnlyList<string> Roles =>
+        _httpContextAccessor.HttpContext?.User?.FindAll(ClaimTypes.Role)
+            .Select(c => c.Value)
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList()
+        ?? new List<string>();
+
     public bool IsAuthenticated =>
         _httpContextAccessor.HttpContext?.User?.Identity?.IsAuthenticated ?? false;
+
+    public bool IsInRole(string role) =>
+        _httpContextAccessor.HttpContext?.User?.IsInRole(role) ?? false;
 }

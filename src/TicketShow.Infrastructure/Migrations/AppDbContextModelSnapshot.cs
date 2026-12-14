@@ -332,6 +332,10 @@ namespace TicketShow.Infrastructure.Migrations
                     b.HasIndex("CustomerId", "PaymentStatus")
                         .HasDatabaseName("ix_orders_customer_id_payment_status");
 
+                    b.HasIndex("PaymentStatus", "ExpiresAt")
+                        .HasDatabaseName("ix_orders_payment_status_expires_at")
+                        .HasFilter("payment_status = 1");
+
                     b.ToTable("orders", (string)null);
                 });
 
@@ -579,6 +583,10 @@ namespace TicketShow.Infrastructure.Migrations
 
                     b.HasIndex("EventId", "Status")
                         .HasDatabaseName("ix_seats_event_id_status");
+
+                    b.HasIndex("LockedBySessionId", "Status")
+                        .HasDatabaseName("ix_seats_locked_by_session_id_status")
+                        .HasFilter("locked_by_session_id IS NOT NULL");
 
                     b.HasIndex("EventId", "RowName", "SeatNumber")
                         .IsUnique()

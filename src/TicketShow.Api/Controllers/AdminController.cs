@@ -1,18 +1,22 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TicketShow.Api.Authorization;
 using TicketShow.Application.Common.Models;
 using TicketShow.Application.Features.Admin.Commands;
+using TicketShow.Application.Features.Admin.DTOs;
 using TicketShow.Application.Features.Admin.Queries;
 
 namespace TicketShow.Api.Controllers;
 
 [Route("api/v1/admin")]
+[Authorize]
 public class AdminController : BaseApiController
 {
     // ==========================================
     // 1. DASHBOARD & NAVIGATION
     // ==========================================
 
+    [RequirePermission("dashboard.view")]
     [HttpGet("dashboard-stats")]
     public async Task<ActionResult<ApiResponse<AdminDashboardStatsDto>>> GetDashboardStats()
     {
@@ -32,6 +36,7 @@ public class AdminController : BaseApiController
     // 2. USER MANAGEMENT
     // ==========================================
 
+    [RequirePermission("users.view")]
     [HttpGet("users")]
     public async Task<ActionResult<ApiResponse<List<UserAdminDto>>>> GetUsers(
         [FromQuery] string? search,
@@ -41,6 +46,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("users.manage")]
     [HttpPut("users/{id}/status")]
     public async Task<ActionResult<ApiResponse<bool>>> ToggleUserStatus(Guid id, [FromBody] ToggleStatusRequest request)
     {
@@ -48,6 +54,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("users.manage")]
     [HttpPut("users/{id}/roles")]
     public async Task<ActionResult<ApiResponse<bool>>> AssignUserRoles(Guid id, [FromBody] AssignRolesRequest request)
     {
@@ -59,6 +66,7 @@ public class AdminController : BaseApiController
     // 3. ROLE & PERMISSION MANAGEMENT
     // ==========================================
 
+    [RequirePermission("roles.view")]
     [HttpGet("roles")]
     public async Task<ActionResult<ApiResponse<List<RoleDto>>>> GetRoles()
     {
@@ -66,6 +74,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("roles.manage")]
     [HttpPost("roles")]
     public async Task<ActionResult<ApiResponse<RoleDto>>> CreateRole([FromBody] CreateRoleCommand command)
     {
@@ -73,6 +82,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("roles.manage")]
     [HttpPut("roles/{id}")]
     public async Task<ActionResult<ApiResponse<RoleDto>>> UpdateRole(Guid id, [FromBody] UpdateRoleRequest request)
     {
@@ -80,6 +90,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("roles.view")]
     [HttpGet("permissions")]
     public async Task<ActionResult<ApiResponse<List<ModulePermissionsDto>>>> GetPermissions()
     {
@@ -87,6 +98,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("roles.view")]
     [HttpGet("roles/{id}/permissions")]
     public async Task<ActionResult<ApiResponse<List<Guid>>>> GetRolePermissions(Guid id)
     {
@@ -94,6 +106,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("roles.manage")]
     [HttpPut("roles/{id}/permissions")]
     public async Task<ActionResult<ApiResponse<bool>>> UpdateRolePermissions(Guid id, [FromBody] UpdatePermissionsRequest request)
     {
@@ -105,6 +118,7 @@ public class AdminController : BaseApiController
     // 4. MENU MANAGEMENT
     // ==========================================
 
+    [RequirePermission("menus.view")]
     [HttpGet("menus")]
     public async Task<ActionResult<ApiResponse<List<MenuItemDto>>>> GetMenus()
     {
@@ -112,6 +126,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("menus.manage")]
     [HttpPost("menus")]
     public async Task<ActionResult<ApiResponse<MenuItemDto>>> CreateMenu([FromBody] CreateMenuCommand command)
     {
@@ -119,6 +134,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("menus.manage")]
     [HttpPut("menus/{id}")]
     public async Task<ActionResult<ApiResponse<MenuItemDto>>> UpdateMenu(Guid id, [FromBody] UpdateMenuRequest request)
     {
@@ -134,6 +150,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("menus.view")]
     [HttpGet("roles/{id}/menus")]
     public async Task<ActionResult<ApiResponse<List<Guid>>>> GetRoleMenus(Guid id)
     {
@@ -141,6 +158,7 @@ public class AdminController : BaseApiController
         return Ok(result);
     }
 
+    [RequirePermission("menus.manage")]
     [HttpPut("roles/{id}/menus")]
     public async Task<ActionResult<ApiResponse<bool>>> UpdateRoleMenus(Guid id, [FromBody] UpdateRoleMenusRequest request)
     {

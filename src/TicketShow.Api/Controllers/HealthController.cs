@@ -1,41 +1,37 @@
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using TicketShow.Application.Common.Interfaces;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using TicketShow.Application.Common.Models;
 
 namespace TicketShow.Api.Controllers;
 
 public class HealthController : BaseApiController
 {
-    private readonly IAppDbContext _context;
+    private readonly HealthCheckService _healthCheckService;
 
-    public HealthController(IAppDbContext context)
+    public HealthController(HealthCheckService healthCheckService)
     {
-        _context = context;
+        _healthCheckService = healthCheckService;
     }
 
     [HttpGet]
-    public async Task<ActionResult<ApiResponse<object>>> CheckHealth()
+    public async Task<ActionResult<ApiResponse<object>>> CheckHealth(CancellationToken cancellationToken)
     {
-        var dbCanConnect = false;
-        try
-        {
-            if (_context is DbContext dbContext)
-            {
-                dbCanConnect = await dbContext.Database.CanConnectAsync();
-            }
-        }
-        catch
-        {
-            dbCanConnect = false;
-        }
+        var report = await _healthCheckService.CheckHealthAsync(cancellationToken);
+        var dbConnected = report.Entries.TryGetValue("database", out var dbEntry) &&
+                          dbEntry.Status == HealthStatus.Healthy;
 
         var payload = new
         {
-            Status = "Healthy",
-            Database = dbCanConnect ? "Connected" : "Disconnected",
+            Status = dbConnected ? "Healthy" : "Unhealthy",
+            Database = dbConnected ? "Connected" : "Disconnected",
             Timestamp = DateTime.UtcNow
         };
+
+        if (!dbConnected)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                ApiResponse<object>.Fail("Không thể kết nối tới cơ sở dữ liệu."));
+        }
 
         return Ok(ApiResponse<object>.Ok(payload, "Hệ thống hoạt động bình thường."));
     }
