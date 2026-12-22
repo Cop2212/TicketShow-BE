@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using TicketShow.Application.Common.Interfaces;
 using TicketShow.Infrastructure.BackgroundServices;
 using TicketShow.Infrastructure.Data;
@@ -39,6 +40,24 @@ public static class DependencyInjection
         // Distributed Locking & Notifications
         services.AddSingleton<ILockService, RedisLockService>();
         services.AddSingleton<IEmailService, EmailService>();
+
+        // Google Gemini AI Assistant (Interactions API v1 over IHttpClientFactory)
+        services.Configure<GeminiSettings>(configuration.GetSection(GeminiSettings.SectionName));
+        services.AddHttpClient(GeminiAiAssistantService.HttpClientName, (serviceProvider, client) =>
+        {
+            var settings = serviceProvider.GetRequiredService<IOptions<GeminiSettings>>().Value;
+            var rawBaseUrl = string.IsNullOrWhiteSpace(settings.BaseUrl)
+                ? "https://generativelanguage.googleapis.com/v1/"
+                : settings.BaseUrl.Trim();
+            if (!rawBaseUrl.EndsWith('/'))
+            {
+                rawBaseUrl += "/";
+            }
+
+            client.BaseAddress = new Uri(rawBaseUrl, UriKind.Absolute);
+            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 5, 120));
+        });
+        services.AddScoped<IAiAssistantService, GeminiAiAssistantService>();
 
         // Background Workers
         services.AddHostedService<EventSalesAutoCloserWorker>();
