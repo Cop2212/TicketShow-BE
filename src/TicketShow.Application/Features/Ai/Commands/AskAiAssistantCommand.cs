@@ -61,17 +61,20 @@ public class AskAiAssistantCommandHandler : IRequestHandler<AskAiAssistantComman
     private readonly ICurrentUserService _currentUser;
     private readonly IAiAssistantService _aiService;
     private readonly IUserAccessCacheService? _accessCache;
+    private readonly IAiCatalogCacheService? _catalogCache;
 
     public AskAiAssistantCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUser,
         IAiAssistantService aiService,
-        IUserAccessCacheService? accessCache = null)
+        IUserAccessCacheService? accessCache = null,
+        IAiCatalogCacheService? catalogCache = null)
     {
         _context = context;
         _currentUser = currentUser;
         _aiService = aiService;
         _accessCache = accessCache;
+        _catalogCache = catalogCache;
     }
 
     public async Task<ApiResponse<AiChatResponseDto>> Handle(
@@ -84,40 +87,48 @@ public class AskAiAssistantCommandHandler : IRequestHandler<AskAiAssistantComman
         var roleSummary = BuildRoleSummary(access, isAuthenticated);
 
         var normalizedRoute = NormalizeIncomingRoute(request.CurrentRoute);
-        var nowUtc = DateTime.UtcNow;
 
-        var catalogEvents = await _context.Events
-            .AsNoTracking()
-            .Where(e => e.Status == EventStatus.Published)
-            .OrderByDescending(e => e.EndTime >= nowUtc)
-            .ThenBy(e => e.StartTime)
-            .Take(MaxCatalogEvents)
-            .Select(e => new AiCatalogEventInfo(
-                e.Id,
-                e.Title,
-                e.Slug,
-                e.VenueName,
-                e.VenueAddress ?? string.Empty,
-                e.StartTime,
-                e.EndTime,
-                e.TicketTiers.Any() ? e.TicketTiers.Min(t => t.Price) : 0m,
-                e.TicketTiers.Any() ? e.TicketTiers.Max(t => t.Price) : 0m,
-                e.TicketTiers.Sum(t => t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
-                    ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
-                    : 0),
-                e.BannerUrl,
-                e.TicketingMode,
-                e.TicketTiers
-                    .OrderBy(t => t.Price)
-                    .Select(t => new AiCatalogTierInfo(
-                        t.Name,
-                        t.Price,
-                        t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
-                            ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
-                            : 0,
-                        t.IsStanding))
-                    .ToList()))
-            .ToListAsync(cancellationToken);
+        IReadOnlyList<AiCatalogEventInfo> catalogEvents;
+        if (_catalogCache != null)
+        {
+            catalogEvents = await _catalogCache.GetPublishedCatalogAsync(cancellationToken);
+        }
+        else
+        {
+            var nowUtc = DateTime.UtcNow;
+            catalogEvents = await _context.Events
+                .AsNoTracking()
+                .Where(e => e.Status == EventStatus.Published)
+                .OrderByDescending(e => e.EndTime >= nowUtc)
+                .ThenBy(e => e.StartTime)
+                .Take(MaxCatalogEvents)
+                .Select(e => new AiCatalogEventInfo(
+                    e.Id,
+                    e.Title,
+                    e.Slug,
+                    e.VenueName,
+                    e.VenueAddress ?? string.Empty,
+                    e.StartTime,
+                    e.EndTime,
+                    e.TicketTiers.Any() ? e.TicketTiers.Min(t => t.Price) : 0m,
+                    e.TicketTiers.Any() ? e.TicketTiers.Max(t => t.Price) : 0m,
+                    e.TicketTiers.Sum(t => t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
+                        ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
+                        : 0),
+                    e.BannerUrl,
+                    e.TicketingMode,
+                    e.TicketTiers
+                        .OrderBy(t => t.Price)
+                        .Select(t => new AiCatalogTierInfo(
+                            t.Name,
+                            t.Price,
+                            t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
+                                ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
+                                : 0,
+                            t.IsStanding))
+                        .ToList()))
+                .ToListAsync(cancellationToken);
+        }
 
         var catalogBySlug = new Dictionary<string, AiCatalogEventInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var ev in catalogEvents)
@@ -125,51 +136,49 @@ public class AskAiAssistantCommandHandler : IRequestHandler<AskAiAssistantComman
             catalogBySlug[ev.Slug] = ev;
         }
 
+        // Luôn đọc live khi user đang đứng tại trang chi tiết /events/{slug} để khớp tồn kho thời gian thực với SignalR
         AiCatalogEventInfo? currentEvent = null;
         var routeEventSlug = TryExtractEventSlug(normalizedRoute);
         if (!string.IsNullOrWhiteSpace(routeEventSlug))
         {
-            if (catalogBySlug.TryGetValue(routeEventSlug, out var cached))
-            {
-                currentEvent = cached;
-            }
-            else
-            {
-                var targetSlugLower = routeEventSlug.ToLowerInvariant();
-                currentEvent = await _context.Events
-                    .AsNoTracking()
-                    .Where(e => e.Status == EventStatus.Published && e.Slug.ToLower() == targetSlugLower)
-                    .Select(e => new AiCatalogEventInfo(
-                        e.Id,
-                        e.Title,
-                        e.Slug,
-                        e.VenueName,
-                        e.VenueAddress ?? string.Empty,
-                        e.StartTime,
-                        e.EndTime,
-                        e.TicketTiers.Any() ? e.TicketTiers.Min(t => t.Price) : 0m,
-                        e.TicketTiers.Any() ? e.TicketTiers.Max(t => t.Price) : 0m,
-                        e.TicketTiers.Sum(t => t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
-                            ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
-                            : 0),
-                        e.BannerUrl,
-                        e.TicketingMode,
-                        e.TicketTiers
-                            .OrderBy(t => t.Price)
-                            .Select(t => new AiCatalogTierInfo(
-                                t.Name,
-                                t.Price,
-                                t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
-                                    ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
-                                    : 0,
-                                t.IsStanding))
-                            .ToList()))
-                    .FirstOrDefaultAsync(cancellationToken);
+            var targetSlugLower = routeEventSlug.ToLowerInvariant();
+            currentEvent = await _context.Events
+                .AsNoTracking()
+                .Where(e => e.Status == EventStatus.Published && e.Slug.ToLower() == targetSlugLower)
+                .Select(e => new AiCatalogEventInfo(
+                    e.Id,
+                    e.Title,
+                    e.Slug,
+                    e.VenueName,
+                    e.VenueAddress ?? string.Empty,
+                    e.StartTime,
+                    e.EndTime,
+                    e.TicketTiers.Any() ? e.TicketTiers.Min(t => t.Price) : 0m,
+                    e.TicketTiers.Any() ? e.TicketTiers.Max(t => t.Price) : 0m,
+                    e.TicketTiers.Sum(t => t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
+                        ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
+                        : 0),
+                    e.BannerUrl,
+                    e.TicketingMode,
+                    e.TicketTiers
+                        .OrderBy(t => t.Price)
+                        .Select(t => new AiCatalogTierInfo(
+                            t.Name,
+                            t.Price,
+                            t.TotalQuantity - t.SoldQuantity - t.HoldQuantity > 0
+                                ? t.TotalQuantity - t.SoldQuantity - t.HoldQuantity
+                                : 0,
+                            t.IsStanding))
+                        .ToList()))
+                .FirstOrDefaultAsync(cancellationToken);
 
-                if (currentEvent != null)
-                {
-                    catalogBySlug[currentEvent.Slug] = currentEvent;
-                }
+            if (currentEvent != null)
+            {
+                catalogBySlug[currentEvent.Slug] = currentEvent;
+            }
+            else if (catalogBySlug.TryGetValue(routeEventSlug, out var cachedFallback))
+            {
+                currentEvent = cachedFallback;
             }
         }
 
@@ -247,13 +256,16 @@ public class AskAiAssistantCommandHandler : IRequestHandler<AskAiAssistantComman
             .Take(MaxFollowUpPrompts)
             .ToList();
 
+        var sanitizedUiAction = AiUiActionSanitizer.Sanitize(rawResult.UiAction);
+
         var response = new AiChatResponseDto(
             Reply: rawResult.Reply.Trim(),
             SuggestedEvents: suggestedEvents,
             QuickActions: quickActions,
             FollowUpPrompts: followUpPrompts,
             IsFallback: isFallback,
-            Model: rawResult.Model);
+            Model: rawResult.Model,
+            UiAction: sanitizedUiAction);
 
         return ApiResponse<AiChatResponseDto>.Ok(response, "Phản hồi trợ lý AI thành công.");
     }

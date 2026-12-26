@@ -39,7 +39,8 @@ public record AiRawGuidanceResult(
     IReadOnlyList<string> SuggestedEventSlugs,
     IReadOnlyList<AiQuickActionDto> QuickActions,
     IReadOnlyList<string> FollowUpPrompts,
-    string Model);
+    string Model,
+    AiUiPreferenceActionDto? UiAction = null);
 
 public interface IAiAssistantService
 {

@@ -64,8 +64,13 @@ public class SubmitEventForApprovalCommandHandler : IRequestHandler<SubmitEventF
 public class ApproveEventCommandHandler : IRequestHandler<ApproveEventCommand, ApiResponse<bool>>
 {
     private readonly IAppDbContext _context;
+    private readonly IAiCatalogCacheService? _aiCatalogCache;
 
-    public ApproveEventCommandHandler(IAppDbContext context) => _context = context;
+    public ApproveEventCommandHandler(IAppDbContext context, IAiCatalogCacheService? aiCatalogCache = null)
+    {
+        _context = context;
+        _aiCatalogCache = aiCatalogCache;
+    }
 
     public async Task<ApiResponse<bool>> Handle(ApproveEventCommand request, CancellationToken cancellationToken)
     {
@@ -78,6 +83,7 @@ public class ApproveEventCommandHandler : IRequestHandler<ApproveEventCommand, A
 
         ev.Status = request.Approved ? EventStatus.Published : EventStatus.Draft;
         await _context.SaveChangesAsync(cancellationToken);
+        _aiCatalogCache?.Invalidate();
 
         var msg = request.Approved
             ? "Phê duyệt show diễn thành công. Show đã chính thức xuất hiện trên Trang chủ để mở bán vé!"
@@ -92,15 +98,18 @@ public class CloseEventSalesCommandHandler : IRequestHandler<CloseEventSalesComm
     private readonly IAppDbContext _context;
     private readonly ICurrentUserService _currentUser;
     private readonly IUserAccessCacheService? _accessCache;
+    private readonly IAiCatalogCacheService? _aiCatalogCache;
 
     public CloseEventSalesCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUser,
-        IUserAccessCacheService? accessCache = null)
+        IUserAccessCacheService? accessCache = null,
+        IAiCatalogCacheService? aiCatalogCache = null)
     {
         _context = context;
         _currentUser = currentUser;
         _accessCache = accessCache;
+        _aiCatalogCache = aiCatalogCache;
     }
 
     public async Task<ApiResponse<bool>> Handle(CloseEventSalesCommand request, CancellationToken cancellationToken)
@@ -123,6 +132,7 @@ public class CloseEventSalesCommandHandler : IRequestHandler<CloseEventSalesComm
 
         ev.Status = EventStatus.Closed;
         await _context.SaveChangesAsync(cancellationToken);
+        _aiCatalogCache?.Invalidate();
 
         return ApiResponse<bool>.Ok(true, "Đã đóng cổng bán vé cho sự kiện này.");
     }

@@ -24,6 +24,13 @@ public static class FallbackAiGuideProvider
         var normalized = NormalizeForSearch(message);
         var route = context.CurrentRoute;
 
+        // 0. Nhận diện yêu cầu đổi phong cách / màu sắc / cỡ chữ / hiệu ứng UI động
+        var uiResult = TryBuildUiCustomizationGuidance(normalized);
+        if (uiResult != null)
+        {
+            return uiResult;
+        }
+
         // 1. Hướng dẫn quản trị / soát vé nếu user có quyền tương ứng
         if (context.AllowedAdminRoutes.Count > 0 && ContainsAny(normalized,
             "tao su kien", "them su kien", "tao show", "duyet", "dia diem", "thue dia diem",
@@ -61,6 +68,221 @@ public static class FallbackAiGuideProvider
 
         // 6. Tìm show thật từ DB theo mức giá hoặc từ khóa
         return BuildCatalogSearchGuidance(context, message, normalized);
+    }
+
+    private sealed record UiMatchRule(string Value, params string[] Keywords);
+
+    private static readonly UiMatchRule[] StyleRules =
+    {
+        new("brutalist-grid", "brutalist", "goc canh", "cung nhac", "ky thuat", "vuong sac"),
+        new("edm-festival", "phong cach edm", "giao dien edm", "rave", "dien tu", "le hoi edm"),
+        new("rock-metal", "phong cach rock", "giao dien rock", "sang rock", "metal", "punk", "gai goc"),
+        new("acoustic-lounge", "phong cach acoustic", "giao dien acoustic", "sang acoustic", "indie", "jazz", "phong tra", "am ap"),
+        new("classical-symphony", "phong cach giao huong", "giao dien giao huong", "sang giao huong", "co dien", "symphony", "phong cach opera"),
+        new("modern-stage", "phong cach hien dai", "giao dien hien dai", "modern")
+    };
+
+    private static readonly UiMatchRule[] PaletteRules =
+    {
+        new("royal-violet", "mau tim", "tim neon", "violet", "purple"),
+        new("crimson-rock", "mau do", "do san ho", "crimson", "hong do"),
+        new("sunset-amber", "ho phach", "mau cam", "vang cam", "amber"),
+        new("champagne-gold", "vang kim", "gold", "mau vang"),
+        new("emerald-pulse", "xanh ngoc", "xanh la", "emerald", "teal"),
+        new("arctic-ice", "trang bac", "mau bac", "don sac", "arctic", "mau trang"),
+        new("cyber-cyan", "xanh cyan", "cyan", "xanh duong", "xanh bien")
+    };
+
+    private static readonly UiMatchRule[] HeaderRules =
+    {
+        new("floating", "dao noi", "header dao noi", "menu dao noi"),
+        new("stage-hud", "laser hud", "header laser", "menu laser"),
+        new("opera-double", "vien kep", "header co dien", "menu co dien"),
+        new("edge-bar", "tran vien", "sat mep", "header tran vien", "menu tran vien")
+    };
+
+    private static readonly UiMatchRule[] BackdropRules =
+    {
+        new("blueprint", "blueprint", "luoi toa do", "nen luoi"),
+        new("diagonal", "soc cheo", "nen cheo", "nen rock"),
+        new("laser", "nen laser", "tia sang", "anh sang san khau"),
+        new("clean", "nen tron", "tat hoa tiet", "nen toi gian"),
+        new("ambient", "quang sang", "nen diu", "nen ambient")
+    };
+
+    private static readonly UiMatchRule[] HeroRules =
+    {
+        new("brutalist-split", "hero thong so", "hero 2 cot", "hero brutalist"),
+        new("edm-stage", "hero equalizer", "hero edm", "hero mainstage"),
+        new("rock-poster", "hero poster", "hero rock", "hero tour"),
+        new("acoustic-editorial", "hero dia than", "hero acoustic", "hero editorial"),
+        new("symphony-playbill", "hero playbill", "hero giao huong", "hero opera"),
+        new("spotlight", "hero spotlight", "hero giua")
+    };
+
+    private static readonly UiMatchRule[] CardRules =
+    {
+        new("ticket-strip", "ve ngang", "dai ve", "danh sach ngang", "ticket strip"),
+        new("bento-headliner", "bento", "headliner"),
+        new("rock-poster", "ap phich", "the poster", "the rock"),
+        new("editorial-split", "tap chi", "the ngang 2 cot", "the editorial"),
+        new("opera-program", "khung opera", "chuong trinh co dien", "the opera"),
+        new("grid-3", "luoi 3 cot", "3 cot")
+    };
+
+    private static readonly UiMatchRule[] FontStyleRules =
+    {
+        new("mono", "chu mono", "font mono", "phong chu mono", "chu ky thuat"),
+        new("serif", "chu serif", "font serif", "phong chu serif", "chu co dien"),
+        new("sans", "chu sans", "font sans", "chu hien dai")
+    };
+
+    private static readonly UiMatchRule[] ShapeRules =
+    {
+        new("sharp", "vuong cung", "vuong sac", "khong bo goc", "goc vuong"),
+        new("pill", "bo tron", "bo mem", "mem mai"),
+        new("balanced", "bo can bang", "can bang")
+    };
+
+    private static readonly UiMatchRule[] FontScaleRules =
+    {
+        new("xlarge", "rat to", "cuc to", "toi da", "xlarge"),
+        new("large", "chu to", "chu lon", "phong to", "mat mo", "kho doc", "de doc", "tang co chu"),
+        new("normal", "chu nho", "chu chuan", "co chu binh thuong", "giam co chu", "co chu mac dinh", "chu ve mac dinh", "co chu ve mac dinh")
+    };
+
+    private static AiRawGuidanceResult? TryBuildUiCustomizationGuidance(string normalized)
+    {
+        // Từ khóa thuần UI không thể trùng với câu tìm sự kiện
+        var hasPureUiCue = ContainsAny(normalized,
+            "giao dien", "theme", "bo cuc", "mau sac", "mau chu dao", "doi mau",
+            "hoa tiet nen", "thanh menu", "thanh dieu huong", "header", "backdrop",
+            "blueprint", "brutalist", "goc canh", "cung nhac", "ve ngang", "dai ve", "bento",
+            "phong chu", "kieu chu", "font ", "serif", "mono",
+            "co chu", "phong to chu", "chu to", "chu lon", "chu nho", "mat mo", "kho doc",
+            "tat hieu ung", "giam hieu ung", "giam lag", "tuong phan", "bo tron", "vuong cung", "vuong sac");
+
+        // Từ khóa dễ trùng tên sự kiện phải đi kèm động từ/ngữ cảnh đổi UI
+        var hasUiVerb = ContainsAny(normalized,
+            "doi", "chuyen", "bat", "tat", "chinh", "ap dung", "thu ", "sang ", "dua ", "ve mac dinh", "reset", "khoi phuc");
+
+        var hasContextualUiTarget = ContainsAny(normalized,
+            "phong cach", "style", "edm", "rave", "rock", "metal", "acoustic", "indie", "jazz",
+            "phong tra", "giao huong", "co dien", "opera", "hien dai", "nen ", "hero",
+            "danh sach show", "the show", "ap phich", "tap chi", "dao noi", "tran vien", "vien kep",
+            "laser", "soc cheo", "mac dinh", "nhu cu");
+
+        if (!hasPureUiCue && !(hasUiVerb && hasContextualUiTarget))
+        {
+            return null;
+        }
+
+        var isPartialReset = ContainsAny(normalized,
+            "co chu", "chu ", "kieu chu", "font", "phong chu",
+            "hieu ung", "tuong phan", "mau sac", "mau chu dao", "goc canh", "bo goc",
+            "thanh menu", "header", "dieu huong", "nen ", "backdrop", "hero", "danh sach", "the show");
+
+        if (!isPartialReset && ContainsAny(normalized, "mac dinh", "reset", "nhu cu", "quay lai ban dau", "khoi phuc"))
+        {
+            return new AiRawGuidanceResult(
+                Reply: "Mình đã khôi phục giao diện TicketShow về mặc định (Sân Khấu Hiện Đại • Electric Cyan). Bạn muốn thử chọn 1 phong cách mẫu hay tự phối từng phần không?",
+                SuggestedEventSlugs: Array.Empty<string>(),
+                QuickActions: Array.Empty<AiQuickActionDto>(),
+                FollowUpPrompts: new[] { "Đổi giao diện phong cách Rock", "Đổi danh sách show sang vé ngang & nền blueprint", "Đổi sang phong cách Acoustic ấm áp" },
+                Model: "fallback-guide",
+                UiAction: new AiUiPreferenceActionDto(ResetToDefault: true));
+        }
+
+        var style = MatchFirst(normalized, StyleRules);
+        var palette = MatchFirst(normalized, PaletteRules);
+        var headerStyle = MatchFirst(normalized, HeaderRules);
+        var backdrop = MatchFirst(normalized, BackdropRules);
+        var heroLayout = MatchFirst(normalized, HeroRules);
+        var cardLayout = MatchFirst(normalized, CardRules);
+        var fontStyle = MatchFirst(normalized, FontStyleRules);
+        var shape = MatchFirst(normalized, ShapeRules);
+        var fontScale = MatchFirst(normalized, FontScaleRules);
+
+        // Nếu nói trực tiếp "góc cạnh cứng nhắc" mà không chọn shape riêng → giữ sharp đồng bộ
+        if (style == "brutalist-grid" && shape == null)
+        {
+            shape = "sharp";
+        }
+
+        // Hỗ trợ đưa riêng từng trục phụ về 'auto' ("đưa danh sách show về mặc định", "thanh menu về mặc định"...)
+        if (isPartialReset && ContainsAny(normalized, "mac dinh", "ve mac dinh", "theo phong cach"))
+        {
+            if (headerStyle == null && ContainsAny(normalized, "thanh menu", "header", "dieu huong")) headerStyle = "auto";
+            if (backdrop == null && ContainsAny(normalized, "nen ", "backdrop", "hoa tiet")) backdrop = "auto";
+            if (heroLayout == null && ContainsAny(normalized, "hero")) heroLayout = "auto";
+            if (cardLayout == null && ContainsAny(normalized, "danh sach", "the show")) cardLayout = "auto";
+            if (fontStyle == null && ContainsAny(normalized, "kieu chu", "font", "phong chu")) fontStyle = "auto";
+            if (shape == null && ContainsAny(normalized, "goc canh", "bo goc", "hinh khoi")) shape = "auto";
+        }
+
+        bool? reducedMotion = null;
+        if (ContainsAny(normalized, "tat hieu ung", "giam hieu ung", "giam lag", "muot hon", "may yeu", "do choi"))
+        {
+            reducedMotion = true;
+        }
+        else if (ContainsAny(normalized, "bat hieu ung", "hieu ung day du", "hieu ung mac dinh", "hieu ung ve mac dinh"))
+        {
+            reducedMotion = false;
+        }
+
+        bool? highContrast = null;
+        if (ContainsAny(normalized, "tuong phan cao", "bat tuong phan", "de nhin hon"))
+        {
+            highContrast = true;
+        }
+        else if (ContainsAny(normalized, "tat tuong phan", "tuong phan mac dinh", "tuong phan ve mac dinh"))
+        {
+            highContrast = false;
+        }
+
+        var action = AiUiActionSanitizer.Sanitize(new AiUiPreferenceActionDto(
+            Style: style,
+            Palette: palette,
+            Shape: shape,
+            FontScale: fontScale,
+            ReducedMotion: reducedMotion,
+            HighContrast: highContrast,
+            ResetToDefault: false,
+            HeaderStyle: headerStyle,
+            Backdrop: backdrop,
+            HeroLayout: heroLayout,
+            CardLayout: cardLayout,
+            FontStyle: fontStyle));
+
+        if (action == null)
+        {
+            return new AiRawGuidanceResult(
+                Reply: "Mình có thể đổi trọn bộ 6 phong cách (Brutalist, EDM, Rock, Acoustic, Giao hưởng, Hiện đại) hoặc tự phối từng phần: Thanh menu, Họa tiết nền, Hero, Danh sách Show (Vé ngang / Bento / Tạp chí...), Kiểu chữ (Sans/Mono/Serif), 7 màu chủ đạo và cỡ chữ. Bạn muốn chỉnh phần nào?",
+                SuggestedEventSlugs: Array.Empty<string>(),
+                QuickActions: Array.Empty<AiQuickActionDto>(),
+                FollowUpPrompts: new[] { "Đổi danh sách show sang vé ngang & nền blueprint", "Đổi sang phong cách Rock nhưng giữ chữ Serif", "Phóng to cỡ chữ & bật tương phản cao" },
+                Model: "fallback-guide");
+        }
+
+        return new AiRawGuidanceResult(
+            Reply: "Đã cập nhật giao diện theo đúng yêu cầu của bạn! Bạn có thể bấm Hoàn tác / Về mặc định ngay bên dưới, hoặc mở Tab 'Tự chỉnh chi tiết' trong nút Studio bảng màu góc phải để tinh chỉnh thêm từng trục.",
+            SuggestedEventSlugs: Array.Empty<string>(),
+            QuickActions: Array.Empty<AiQuickActionDto>(),
+            FollowUpPrompts: new[] { "Đổi nền sang lưới Blueprint", "Đổi danh sách show sang Bento Headliner", "Khôi phục giao diện mặc định" },
+            Model: "fallback-guide",
+            UiAction: action);
+    }
+
+    private static string? MatchFirst(string normalized, UiMatchRule[] rules)
+    {
+        foreach (var rule in rules)
+        {
+            if (ContainsAny(normalized, rule.Keywords))
+            {
+                return rule.Value;
+            }
+        }
+        return null;
     }
 
     private static AiRawGuidanceResult BuildManagementGuidance(AiPromptContext context, string normalized)

@@ -57,6 +57,7 @@ public static class DependencyInjection
             client.BaseAddress = new Uri(rawBaseUrl, UriKind.Absolute);
             client.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.TimeoutSeconds, 5, 120));
         });
+        services.AddSingleton<IAiCatalogCacheService, AiCatalogCacheService>();
         services.AddScoped<IAiAssistantService, GeminiAiAssistantService>();
 
         // Background Workers

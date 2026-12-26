@@ -15,11 +15,16 @@ public class EventSalesAutoCloserWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<EventSalesAutoCloserWorker> _logger;
+    private readonly IAiCatalogCacheService? _aiCatalogCache;
 
-    public EventSalesAutoCloserWorker(IServiceScopeFactory scopeFactory, ILogger<EventSalesAutoCloserWorker> logger)
+    public EventSalesAutoCloserWorker(
+        IServiceScopeFactory scopeFactory,
+        ILogger<EventSalesAutoCloserWorker> logger,
+        IAiCatalogCacheService? aiCatalogCache = null)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
+        _aiCatalogCache = aiCatalogCache;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -78,5 +83,6 @@ public class EventSalesAutoCloserWorker : BackgroundService
         }
 
         await context.SaveChangesAsync(cancellationToken);
+        _aiCatalogCache?.Invalidate();
     }
 }

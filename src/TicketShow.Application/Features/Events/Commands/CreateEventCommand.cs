@@ -66,19 +66,22 @@ public class CreateEventCommandHandler : IRequestHandler<CreateEventCommand, Api
     private readonly ISender _mediator;
     private readonly ILogger<CreateEventCommandHandler> _logger;
     private readonly IUserAccessCacheService? _accessCache;
+    private readonly IAiCatalogCacheService? _aiCatalogCache;
 
     public CreateEventCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUser,
         ISender mediator,
         ILogger<CreateEventCommandHandler> logger,
-        IUserAccessCacheService? accessCache = null)
+        IUserAccessCacheService? accessCache = null,
+        IAiCatalogCacheService? aiCatalogCache = null)
     {
         _context = context;
         _currentUser = currentUser;
         _mediator = mediator;
         _logger = logger;
         _accessCache = accessCache;
+        _aiCatalogCache = aiCatalogCache;
     }
 
     public async Task<ApiResponse<EventDetailDto>> Handle(CreateEventCommand request, CancellationToken cancellationToken)
@@ -196,6 +199,11 @@ public class CreateEventCommandHandler : IRequestHandler<CreateEventCommand, Api
                 await transaction.RollbackAsync(CancellationToken.None);
                 throw;
             }
+        }
+
+        if (ev.Status == EventStatus.Published)
+        {
+            _aiCatalogCache?.Invalidate();
         }
 
         return await _mediator.Send(new GetEventDetailQuery(ev.Id.ToString()), cancellationToken);

@@ -53,19 +53,22 @@ public class CreateEventFromBookingCommandHandler : IRequestHandler<CreateEventF
     private readonly ISender _mediator;
     private readonly ILogger<CreateEventFromBookingCommandHandler> _logger;
     private readonly IUserAccessCacheService? _accessCache;
+    private readonly IAiCatalogCacheService? _aiCatalogCache;
 
     public CreateEventFromBookingCommandHandler(
         IAppDbContext context,
         ICurrentUserService currentUser,
         ISender mediator,
         ILogger<CreateEventFromBookingCommandHandler> logger,
-        IUserAccessCacheService? accessCache = null)
+        IUserAccessCacheService? accessCache = null,
+        IAiCatalogCacheService? aiCatalogCache = null)
     {
         _context = context;
         _currentUser = currentUser;
         _mediator = mediator;
         _logger = logger;
         _accessCache = accessCache;
+        _aiCatalogCache = aiCatalogCache;
     }
 
     public async Task<ApiResponse<EventDetailDto>> Handle(CreateEventFromBookingCommand request, CancellationToken cancellationToken)
@@ -149,6 +152,11 @@ public class CreateEventFromBookingCommandHandler : IRequestHandler<CreateEventF
                 await transaction.RollbackAsync(CancellationToken.None);
                 throw;
             }
+        }
+
+        if (ev.Status == EventStatus.Published)
+        {
+            _aiCatalogCache?.Invalidate();
         }
 
         return await _mediator.Send(new GetEventDetailQuery(ev.Id.ToString()), cancellationToken);

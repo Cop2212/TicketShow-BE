@@ -11,6 +11,8 @@ using TicketShow.Api.Controllers;
 using TicketShow.Application.Common.Interfaces;
 using TicketShow.Application.Features.Ai.Commands;
 using TicketShow.Application.Features.Ai.DTOs;
+using TicketShow.Application.Features.Ai.Helpers;
+using TicketShow.Application.Features.Events.Commands;
 using TicketShow.Domain.Entities;
 using TicketShow.Domain.Enums;
 using TicketShow.Infrastructure.Services;
@@ -402,6 +404,259 @@ public class AiAssistantTests
 
         rateLimitAttr.Should().NotBeNull();
         rateLimitAttr!.PolicyName.Should().Be("ai");
+    }
+
+    [Fact]
+    public void AiUiActionSanitizer_ShouldStripInvalidValuesAndReturnNullWhenEmpty()
+    {
+        var invalidOnly = AiUiActionSanitizer.Sanitize(new AiUiPreferenceActionDto(
+            Style: "javascript:alert(1)",
+            Palette: "fake-neon",
+            Shape: "triangle",
+            FontScale: "giant"));
+        invalidOnly.Should().BeNull();
+
+        var allNull = AiUiActionSanitizer.Sanitize(new AiUiPreferenceActionDto());
+        allNull.Should().BeNull();
+
+        var mixed = AiUiActionSanitizer.Sanitize(new AiUiPreferenceActionDto(
+            Style: "  ROCK-METAL ",
+            Palette: "invalid-color",
+            Shape: "sharp",
+            FontScale: "large",
+            ReducedMotion: true));
+        mixed.Should().NotBeNull();
+        mixed!.Style.Should().Be("rock-metal");
+        mixed.Palette.Should().BeNull();
+        mixed.Shape.Should().Be("sharp");
+        mixed.FontScale.Should().Be("large");
+        mixed.ReducedMotion.Should().BeTrue();
+    }
+
+    [Fact]
+    public void FallbackAiGuideProvider_ShouldRecognizeMusicGeometryColorAndAccessibilityUiCommands()
+    {
+        AiPromptContext MakeCtx(string msg) => new(
+            "/", "Khách vãng lai", false, Array.Empty<string>(), null, Array.Empty<AiCatalogEventInfo>(), msg, Array.Empty<AiChatHistoryItemDto>());
+
+        var brutalist = FallbackAiGuideProvider.BuildFallback(MakeCtx("Đổi giao diện góc cạnh cứng nhắc giúp mình"));
+        brutalist.UiAction.Should().NotBeNull();
+        brutalist.UiAction!.Style.Should().Be("brutalist-grid");
+        brutalist.UiAction.Shape.Should().Be("sharp");
+
+        var rock = FallbackAiGuideProvider.BuildFallback(MakeCtx("Chuyển giao diện sang phong cách Rock và phóng to chữ"));
+        rock.UiAction.Should().NotBeNull();
+        rock.UiAction!.Style.Should().Be("rock-metal");
+        rock.UiAction.FontScale.Should().Be("large");
+
+        var acoustic = FallbackAiGuideProvider.BuildFallback(MakeCtx("Đổi phong cách Acoustic ấm áp và tắt hiệu ứng cho mượt"));
+        acoustic.UiAction.Should().NotBeNull();
+        acoustic.UiAction!.Style.Should().Be("acoustic-lounge");
+        acoustic.UiAction.ReducedMotion.Should().BeTrue();
+
+        var classical = FallbackAiGuideProvider.BuildFallback(MakeCtx("Chuyển sang phong cách giao hưởng cổ điển màu xanh ngọc"));
+        classical.UiAction.Should().NotBeNull();
+        classical.UiAction!.Style.Should().Be("classical-symphony");
+        classical.UiAction.Palette.Should().Be("emerald-pulse");
+
+        var fontReset = FallbackAiGuideProvider.BuildFallback(MakeCtx("Đưa cỡ chữ về mặc định"));
+        fontReset.UiAction.Should().NotBeNull();
+        fontReset.UiAction!.ResetToDefault.Should().BeFalse();
+        fontReset.UiAction.FontScale.Should().Be("normal");
+
+        var reset = FallbackAiGuideProvider.BuildFallback(MakeCtx("Khôi phục giao diện mặc định"));
+        reset.UiAction.Should().NotBeNull();
+        reset.UiAction!.ResetToDefault.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GeminiAiAssistantService_ShouldIncludeOptionalUiActionEnumSchemaAndParseUiAction()
+    {
+        string? capturedBody = null;
+        var fakeHandler = new StubHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = req.Content != null ? await req.Content.ReadAsStringAsync(ct) : null;
+            var innerJson = JsonSerializer.Serialize(new
+            {
+                reply = "Đã chuyển giao diện sang phong cách Giao hưởng cổ điển!",
+                suggestedEventSlugs = Array.Empty<string>(),
+                quickActions = Array.Empty<object>(),
+                followUpPrompts = new[] { "Quay lại mặc định" },
+                uiAction = new
+                {
+                    style = "classical-symphony",
+                    palette = "champagne-gold",
+                    fontScale = "large"
+                }
+            });
+
+            var interactionResponse = JsonSerializer.Serialize(new
+            {
+                id = "v1_ui_action",
+                status = "completed",
+                model = "gemini-4-hydrogen",
+                steps = new object[]
+                {
+                    new { type = "model_output", content = new[] { new { type = "text", text = innerJson } } }
+                }
+            });
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(interactionResponse, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var httpClient = new HttpClient(fakeHandler) { BaseAddress = new Uri("https://generativelanguage.googleapis.com/v1/") };
+        var httpFactory = new Mock<IHttpClientFactory>();
+        httpFactory.Setup(f => f.CreateClient(GeminiAiAssistantService.HttpClientName)).Returns(httpClient);
+
+        var settings = Options.Create(new GeminiSettings { Enabled = true, ApiKey = "test-key" });
+        var service = new GeminiAiAssistantService(httpFactory.Object, settings, NullLogger<GeminiAiAssistantService>.Instance);
+
+        var context = new AiPromptContext(
+            "/", "Khách vãng lai", false, Array.Empty<string>(), null, Array.Empty<AiCatalogEventInfo>(),
+            "Đổi sang phong cách giao hưởng cổ điển", Array.Empty<AiChatHistoryItemDto>());
+
+        var result = await service.GenerateGuidanceAsync(context, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.UiAction.Should().NotBeNull();
+        result.UiAction!.Style.Should().Be("classical-symphony");
+        result.UiAction.Palette.Should().Be("champagne-gold");
+        result.UiAction.FontScale.Should().Be("large");
+
+        using var doc = JsonDocument.Parse(capturedBody!);
+        var schema = doc.RootElement.GetProperty("response_format").GetProperty("schema");
+        var requiredFields = schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ToList();
+        requiredFields.Should().NotContain("uiAction", "uiAction must remain optional for non-UI questions");
+        schema.GetProperty("properties").TryGetProperty("uiAction", out var uiActionSchema).Should().BeTrue();
+        uiActionSchema.GetProperty("properties").GetProperty("style").GetProperty("enum").GetArrayLength().Should().Be(6);
+    }
+
+    [Fact]
+    public async Task AskAiAssistant_ShouldUseCatalogCacheAndStillReadCurrentEventLive()
+    {
+        var now = DateTime.UtcNow;
+        var liveEvent = MakeEvent("Live Rock Show", "live-rock-show", EventStatus.Published, 500_000m, now.AddDays(2), now.AddDays(2).AddHours(3), totalQty: 100, soldQty: 95);
+        var db = new Mock<IAppDbContext>();
+        db.Setup(x => x.Events).Returns(AsyncQueryHelper.CreateMockDbSet(new List<Event> { liveEvent }).Object);
+
+        var cachedCatalog = new List<AiCatalogEventInfo>
+        {
+            new(liveEvent.Id, liveEvent.Title, liveEvent.Slug, liveEvent.VenueName, "TP.HCM", liveEvent.StartTime, liveEvent.EndTime, 500_000m, 500_000m, 80, null, TicketingMode.SeatedOnly, Array.Empty<AiCatalogTierInfo>())
+        };
+        var cacheMock = new Mock<IAiCatalogCacheService>();
+        cacheMock.Setup(c => c.GetPublishedCatalogAsync(It.IsAny<CancellationToken>())).ReturnsAsync(cachedCatalog);
+
+        AiPromptContext? capturedContext = null;
+        var aiService = new Mock<IAiAssistantService>();
+        aiService.Setup(s => s.GenerateGuidanceAsync(It.IsAny<AiPromptContext>(), It.IsAny<CancellationToken>()))
+            .Callback<AiPromptContext, CancellationToken>((ctx, _) => capturedContext = ctx)
+            .ReturnsAsync(new AiRawGuidanceResult("Show còn 5 vé.", new[] { "live-rock-show" }, Array.Empty<AiQuickActionDto>(), Array.Empty<string>(), "gemini-4-hydrogen"));
+
+        var handler = new AskAiAssistantCommandHandler(db.Object, MockUser(null).Object, aiService.Object, null, cacheMock.Object);
+        var res = await handler.Handle(new AskAiAssistantCommand("Show này còn bao nhiêu vé?", "/events/live-rock-show"), CancellationToken.None);
+
+        cacheMock.Verify(c => c.GetPublishedCatalogAsync(It.IsAny<CancellationToken>()), Times.Once);
+        capturedContext.Should().NotBeNull();
+        capturedContext!.CurrentEvent.Should().NotBeNull();
+        capturedContext.CurrentEvent!.RemainingTickets.Should().Be(5, "currentEvent must reflect live DB remaining stock, not stale cached 80");
+        res.Data!.SuggestedEvents.Should().ContainSingle(e => e.RemainingTickets == 5);
+    }
+
+    [Fact]
+    public async Task ApproveAndCloseEvent_ShouldInvalidateAiCatalogCache()
+    {
+        var evId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        var ev = MakeEvent("Pending Show", "pending-show", EventStatus.PendingApproval, 300_000m, DateTime.UtcNow.AddDays(4), DateTime.UtcNow.AddDays(4).AddHours(2));
+        ev.Id = evId;
+        ev.OrganizerId = adminId;
+
+        var db = new Mock<IAppDbContext>();
+        db.Setup(x => x.Events).Returns(AsyncQueryHelper.CreateMockDbSet(new List<Event> { ev }).Object);
+        db.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+
+        var cacheMock = new Mock<IAiCatalogCacheService>();
+
+        var approveHandler = new ApproveEventCommandHandler(db.Object, cacheMock.Object);
+        await approveHandler.Handle(new ApproveEventCommand(evId, true), CancellationToken.None);
+        cacheMock.Verify(c => c.Invalidate(), Times.Once);
+
+        var closeHandler = new CloseEventSalesCommandHandler(db.Object, MockUser(adminId, UserRole.Admin).Object, null, cacheMock.Object);
+        await closeHandler.Handle(new CloseEventSalesCommand(evId), CancellationToken.None);
+        cacheMock.Verify(c => c.Invalidate(), Times.Exactly(2));
+    }
+
+    [Fact]
+    public void UiThemeCatalog_And_Sanitizer_ShouldValidateAllNineAxesAndRestrictAutoToSixSubAxes()
+    {
+        UiThemeCatalog.Styles.Should().NotContain("auto");
+        UiThemeCatalog.Palettes.Should().NotContain("auto");
+        UiThemeCatalog.FontScales.Should().NotContain("auto");
+
+        UiThemeCatalog.Headers.Should().Contain("auto");
+        UiThemeCatalog.Backdrops.Should().Contain("auto");
+        UiThemeCatalog.HeroLayouts.Should().Contain("auto");
+        UiThemeCatalog.CardLayouts.Should().Contain("auto");
+        UiThemeCatalog.FontStyles.Should().Contain("auto");
+        UiThemeCatalog.Shapes.Should().Contain("auto");
+
+        var sanitized = AiUiActionSanitizer.Sanitize(new AiUiPreferenceActionDto(
+            Style: "auto",
+            HeaderStyle: "opera-double",
+            Backdrop: "blueprint",
+            HeroLayout: "brutalist-split",
+            CardLayout: "ticket-strip",
+            FontStyle: "serif",
+            Shape: "invalid-rock-cut"));
+
+        sanitized.Should().NotBeNull();
+        sanitized!.Style.Should().BeNull("auto is not valid for Styles");
+        sanitized.HeaderStyle.Should().Be("opera-double");
+        sanitized.Backdrop.Should().Be("blueprint");
+        sanitized.HeroLayout.Should().Be("brutalist-split");
+        sanitized.CardLayout.Should().Be("ticket-strip");
+        sanitized.FontStyle.Should().Be("serif");
+        sanitized.Shape.Should().BeNull();
+    }
+
+    [Fact]
+    public void FallbackAiGuideProvider_ShouldSupportMixAndMatch_PartialReset_AndNeverHijackShowSearch()
+    {
+        var sampleShow = new AiCatalogEventInfo(
+            Guid.NewGuid(), "Đêm Nhạc Giao Hưởng 2026", "giao-huong-2026", "Nhà hát Lớn", "TP.HCM",
+            DateTime.UtcNow.AddDays(5), DateTime.UtcNow.AddDays(5).AddHours(3), 400_000m, 900_000m, 50,
+            null, TicketingMode.SeatedOnly, Array.Empty<AiCatalogTierInfo>());
+
+        AiPromptContext MakeCtx(string msg) => new(
+            "/", "Khách vãng lai", false, Array.Empty<string>(), null, new[] { sampleShow }, msg, Array.Empty<AiChatHistoryItemDto>());
+
+        // Câu tìm show KHÔNG được hiểu nhầm thành lệnh đổi UI
+        var searchSymphony = FallbackAiGuideProvider.BuildFallback(MakeCtx("Tìm show giao hưởng sắp diễn"));
+        searchSymphony.UiAction.Should().BeNull();
+        searchSymphony.SuggestedEventSlugs.Should().Contain("giao-huong-2026");
+
+        var searchList = FallbackAiGuideProvider.BuildFallback(MakeCtx("Xem danh sách show đang bán"));
+        searchList.UiAction.Should().BeNull();
+
+        var searchRockPrice = FallbackAiGuideProvider.BuildFallback(MakeCtx("Show rock giá dưới 500k"));
+        searchRockPrice.UiAction.Should().BeNull();
+
+        // Lệnh Mix & Match từng phần (không đổi style)
+        var mix = FallbackAiGuideProvider.BuildFallback(MakeCtx("Đổi danh sách show sang vé ngang và nền lưới blueprint, kiểu chữ serif"));
+        mix.UiAction.Should().NotBeNull();
+        mix.UiAction!.Style.Should().BeNull();
+        mix.UiAction.CardLayout.Should().Be("ticket-strip");
+        mix.UiAction.Backdrop.Should().Be("blueprint");
+        mix.UiAction.FontStyle.Should().Be("serif");
+
+        // Partial reset chỉ đưa đúng trục danh sách show về 'auto'
+        var partialCardReset = FallbackAiGuideProvider.BuildFallback(MakeCtx("Đưa danh sách show về mặc định"));
+        partialCardReset.UiAction.Should().NotBeNull();
+        partialCardReset.UiAction!.ResetToDefault.Should().BeFalse();
+        partialCardReset.UiAction.CardLayout.Should().Be("auto");
     }
 
     private sealed class StubHttpMessageHandler : HttpMessageHandler

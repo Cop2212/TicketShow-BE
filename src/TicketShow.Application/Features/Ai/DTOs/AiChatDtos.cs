@@ -27,10 +27,25 @@ public record AiQuickActionDto(
     string Label,
     string Route);
 
+public record AiUiPreferenceActionDto(
+    string? Style = null,
+    string? Palette = null,
+    string? Shape = null,
+    string? FontScale = null,
+    bool? ReducedMotion = null,
+    bool? HighContrast = null,
+    bool ResetToDefault = false,
+    string? HeaderStyle = null,
+    string? Backdrop = null,
+    string? HeroLayout = null,
+    string? CardLayout = null,
+    string? FontStyle = null);
+
 public record AiChatResponseDto(
     string Reply,
     List<AiSuggestedEventDto> SuggestedEvents,
     List<AiQuickActionDto> QuickActions,
     List<string> FollowUpPrompts,
     bool IsFallback,
-    string Model);
+    string Model,
+    AiUiPreferenceActionDto? UiAction = null);
